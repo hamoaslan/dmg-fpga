@@ -38,7 +38,6 @@ architecture Behavioral of cpu_decode is
 alias op_x : std_logic_vector(1 downto 0) is reg_IR(7 downto 6);
 alias op_y : std_logic_vector(2 downto 0) is reg_IR(5 downto 3);
 alias op_z : std_logic_vector(2 downto 0) is reg_IR(2 downto 0);
-alias op_p : std_logic_vector(1 downto 0) is reg_IR(5 downto 4);
 alias op_q : std_logic is reg_IR(3);
     
 begin
@@ -47,7 +46,13 @@ process (reg_IR, cb_prefix)
 begin
     PATTERN <= P_ILLEGAL;
     if cb_prefix = '1' then
-        null;
+        if op_z /= "110" then
+            PATTERN <= P_CB_R;
+        elsif op_x = "01" then
+            PATTERN <= P_CB_BIT_HL;
+        else
+            PATTERN <= P_CB_HL;
+        end if; 
     else
         case op_x is
             when "00" =>
@@ -93,13 +98,14 @@ begin
                     if op_z = "110" then PATTERN <= P_LD_R_HL;
                     else PATTERN <= P_LD_R_R; 
                     end if;
-                end if;           
+                end if;
+
             when "10" => 
                 if op_z = "110" then PATTERN <= P_ALU_HL;
                 else PATTERN <= P_ALU_R;
                 end if;
-            when "11" => 
 
+            when "11" => 
                 case reg_IR is
                     when x"D3" | x"DB" | x"DD" | x"E3" | x"E4" | x"EB" | x"EC" | x"ED" | x"F4" | x"FC" | x"FD" => PATTERN <= P_ILLEGAL;
                     when x"E0" => PATTERN <= P_LDH_N_A;

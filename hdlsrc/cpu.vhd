@@ -130,7 +130,7 @@ signal STATE : STATE_TYPE := IDLE;
 -------------------------------------------
 signal do_fetch : std_logic := '0';
 signal rr_temp : unsigned(15 downto 0) := (others => '0');
-signal Z_sign : std_logic := '0';
+signal cc : std_logic := '0';
 
 begin
 
@@ -152,37 +152,48 @@ my_cpu_decode : cpu_decode
         PATTERN => PATTERN
     );
 
-fetch_proc : process (STATE, PATTERN)
+fetch_proc : process (STATE, PATTERN, cc)
 begin
     do_fetch <= '0';
     case STATE is
         when FETCH => do_fetch <= '1';
         when EXEC1 => 
             case PATTERN is
-                when P_NOP | P_LD_R_R | P_ALU_R | P_INC_R | P_DEC_R => do_fetch <= '1';
+                when P_NOP | P_LD_R_R | P_ALU_R | P_INC_R | P_DEC_R | P_CB | P_ACC_MISC | P_DI | P_EI | P_CB_R => do_fetch <= '1';
                 when others => null;
             end case;
         when EXEC2 =>
             case PATTERN is
-                when P_LD_R_N | P_ALU_N | P_ALU_HL | P_ADD_HL_RR | P_INC_DEC_RR | P_LD_HL_R | P_LD_R_HL | P_LD_A_RR | P_LD_RR_A | P_LD_SP_HL | P_LDH_C_A | P_LDH_A_C => do_fetch <= '1';
+                when P_LD_R_N | P_ALU_N | P_ALU_HL | P_ADD_HL_RR | P_INC_DEC_RR | P_LD_HL_R | P_LD_R_HL | P_LD_A_RR | P_LD_RR_A | P_LD_SP_HL | P_LDH_C_A | P_LDH_A_C | P_CB_BIT_HL => do_fetch <= '1';
+                when P_JR => if cc = '0' then do_fetch <= '1'; end if;
+                when P_RET_CC => if cc = '0' then do_fetch <= '1'; end if;
                 when others => null;
             end case;
         when EXEC3 =>
             case PATTERN is
-                when P_LD_HL_N | P_LD_RR_NN | P_LDH_A_N | P_LDH_N_A | P_LD_HL_SPE | P_POP => do_fetch <= '1';
+                when P_LD_HL_N | P_LD_RR_NN | P_LDH_A_N | P_LDH_N_A | P_LD_HL_SPE | P_POP | P_CB_HL => do_fetch <= '1';
+                when P_JR => if cc = '1' then do_fetch <= '1'; end if;
+                when P_CALL => if cc = '0' then do_fetch <= '1'; end if;
+                when P_JP => if cc = '0' then do_fetch <= '1'; end if;
                 when others => null;
             end case;
         when EXEC4 =>            
             case PATTERN is
-                when P_LD_A_NN | P_LD_NN_A | P_ADD_SP_E | P_PUSH => do_fetch <= '1';
+                when P_LD_A_NN | P_LD_NN_A | P_ADD_SP_E | P_PUSH | P_RET | P_RST => do_fetch <= '1';
+                when P_JP => if cc = '1' then do_fetch <= '1'; end if;
                 when others => null;
             end case;
         when EXEC5 =>
             case PATTERN is
                 when P_LD_NN_SP => do_fetch <= '1';
+                when P_RET_CC => if cc = '1' then do_fetch <= '1'; end if;
                 when others => null;
             end case;
-        when EXEC6 => null;
+        when EXEC6 =>
+            case PATTERN is
+                when P_CALL => if cc = '1' then do_fetch <= '1'; end if;
+                    when others => null;
+                end case; 
         when others => null;
     end case;
 end process fetch_proc;
@@ -209,6 +220,9 @@ begin
             
             RD_EN <= '0';
             WR_EN <= '0';
+            cb_prefix <= '0';
+            cc <= '0';
+            rr_temp <= (others => '0');
             
             m_cycle_count <= (others => '0');
             
@@ -216,7 +230,6 @@ begin
         elsif CE_GB = '1' then
             RD_EN <= '0';
             WR_EN <= '0';
-            
             case STATE is 
                 when IDLE => 
                     if m_cycle_count = 3 then
@@ -228,11 +241,103 @@ begin
                         when P_NOP => null;
                         when P_HALT => null;
                         when P_STOP => null;
+                        when P_EI =>
+                            if m_cycle_count = 3 then
+                                -- ime <= '1'
+                            end if;
+                        when P_DI =>
+                            if m_cycle_count = 0 then
+                                -- ime <= '0'
+                            end if;
+                        when P_ACC_MISC => 
+                            if m_cycle_count = 0 then
+                                case op_y is
+                                    when "000" => -- RLCA
+                                        alu_op <= ALU_RLC;
+                                        alu_data_in1 <= reg_A;
+                                    when "001" => -- RRCA
+                                        alu_op <= ALU_RRC;
+                                        alu_data_in1 <= reg_A;
+                                    when "010" => -- RLA
+                                        alu_op <= ALU_RL;
+                                        alu_data_in1 <= reg_A;
+                                        alu_flags_in <= reg_F(7 downto 4);
+                                    when "011" => -- RRA
+                                        alu_op <= ALU_RR;
+                                        alu_data_in1 <= reg_A;
+                                        alu_flags_in <= reg_F(7 downto 4);
+                                    when others => null;
+                                end case;
+                            elsif m_cycle_count = 3 then
+                                case op_y is
+                                    when "000" | "001" | "010" | "011" => 
+                                        reg_A <= alu_data_out;
+                                        reg_F <= "000" & alu_flags_out(0) & "0000";
+                                    when "100" => -- DAA
+                                        null;
+                                    when "101" => -- CPL
+                                        reg_A <= not reg_A;
+                                        reg_F(6 downto 5) <= "11"; 
+                                    when "110" => -- SCF
+                                        reg_F(6 downto 5) <= "00";
+                                        reg_F(4) <= '1'; 
+                                    when "111" => -- CCF
+                                        reg_F(6 downto 5) <= "00";
+                                        reg_F(4) <= not reg_F(4); 
+                                    when others => null;
+                                end case;
+                            end if;
+                        when P_CB => null;
+                        when P_CB_R => 
+                            if m_cycle_count = 0 then
+                                case op_x is
+                                    when "00" =>
+                                        case op_y is
+                                            when "000" => alu_op <= ALU_RLC;
+                                            when "001" => alu_op <= ALU_RRC;
+                                            when "010" => alu_op <= ALU_RL;
+                                            when "011" => alu_op <= ALU_RR;
+                                            when "100" => alu_op <= ALU_SLA;
+                                            when "101" => alu_op <= ALU_SRA;
+                                            when "110" => alu_op <= ALU_SWAP;
+                                            when "111" => alu_op <= ALU_SRL;
+                                            when others => null;
+                                        end case;
+                                    when "01" => alu_op <= ALU_BIT;
+                                    when "10" => alu_op <= ALU_RES;
+                                    when "11" => alu_op <= ALU_SET;
+                                    when others => null;
+                                end case;
+                                alu_bit_sel <= op_y;
+                                alu_flags_in <= reg_F(7 downto 4);
+                                alu_data_in1 <= regs(to_integer(unsigned(op_z)));
+                            elsif m_cycle_count = 3 then
+                                regs(to_integer(unsigned(op_z))) <= alu_data_out;
+                                if op_x = "00" or op_x = "01" then
+                                    reg_F <= alu_flags_out & "0000";
+                                end if;
+                            end if;
+                        when P_CB_BIT_HL =>
+                            if m_cycle_count = 0 then
+                                RD_EN <= '1';
+                                addr_bus <= reg_H & reg_L;
+                            elsif m_cycle_count = 3 then
+                                reg_Z <= data_bus_in;
+                                STATE <= EXEC2;
+                            end if;
+                        when P_CB_HL =>
+                            if m_cycle_count = 0 then
+                                RD_EN <= '1';
+                                addr_bus <= reg_H & reg_L;
+                            elsif m_cycle_count = 3 then
+                                reg_Z <= data_bus_in;
+                                STATE <= EXEC2;
+                            end if;
                         when P_LD_R_R => 
                             if m_cycle_count = 3 then
                                 regs(to_integer(unsigned(op_y))) <= regs(to_integer(unsigned(op_z)));
                             end if;
-                        when P_LD_R_N | P_LD_HL_N | P_LD_RR_NN | P_LD_NN_SP | P_LD_A_NN | P_LD_NN_A | P_LDH_A_N | P_LDH_N_A | P_ADD_SP_E | P_LD_HL_SPE => 
+                        when P_LD_R_N | P_LD_HL_N | P_LD_RR_NN | P_LD_NN_SP | P_LD_A_NN | P_LD_NN_A | P_LDH_A_N | P_LDH_N_A | P_ADD_SP_E | P_LD_HL_SPE | P_CALL | P_JP => 
                             if m_cycle_count = 0 then    
                                 RD_EN <= '1';
                                 addr_bus <= reg_PC;
@@ -433,12 +538,12 @@ begin
                             elsif m_cycle_count = 3 then
                                 STATE <= EXEC2;
                             end if;
-                        when P_PUSH =>
+                        when P_PUSH | P_RST =>
                             if m_cycle_count = 3 then
                                 reg_SP <= std_logic_vector(unsigned(reg_SP) - 1);
                                 STATE <= EXEC2;
                             end if;
-                        when P_POP =>
+                        when P_POP | P_RET =>
                             if m_cycle_count = 0 then
                                 RD_EN <= '1';
                                 addr_bus <= reg_SP;
@@ -447,11 +552,88 @@ begin
                                 reg_Z <= data_bus_in;
                                 STATE <= EXEC2;
                             end if;
+                        when P_JR =>
+                            if m_cycle_count = 0 then
+                                RD_EN <= '1';
+                                addr_bus <= reg_PC;
+                                reg_PC <= std_logic_vector(unsigned(reg_PC) + 1);
+                                case op_y is
+                                    when "011" => cc <= '1';
+                                    when "100" => cc <= not reg_F(7);
+                                    when "101" => cc <= reg_F(7);
+                                    when "110" => cc <= not reg_F(4);
+                                    when "111" => cc <= reg_F(4);
+                                    when others => null;
+                                end case;
+                            elsif m_cycle_count = 3 then
+                                reg_Z <= data_bus_in;
+                                STATE <= EXEC2;
+                            end if;
+                        when P_RET_CC =>
+                            if m_cycle_count = 3 then
+                                case op_y(1 downto 0) is
+                                    when "00" => cc <= not reg_F(7);
+                                    when "01" => cc <= reg_F(7);
+                                    when "10" => cc <= not reg_F(4);
+                                    when "11" => cc <= reg_F(4);
+                                    when others => null;
+                                end case;
+                                STATE <= EXEC2;
+                            end if;
+                        when P_JP_HL =>
+                            if m_cycle_count = 0 then
+                                RD_EN <= '1';
+                                addr_bus <= reg_H & reg_L;
+                                reg_PC <= std_logic_vector((unsigned(reg_H) & unsigned(reg_L)) + 1);
+                            elsif m_cycle_count = 3 then
+                                reg_IR <= data_bus_in;
+                                STATE <= EXEC1;
+                            end if;
                         when others => NULL; 
                     end case;
                 when EXEC2 =>
                     case PATTERN is
                         when P_LD_RR_A | P_LD_A_RR | P_LD_R_HL | P_LD_HL_R | P_LD_SP_HL | P_INC_DEC_RR | P_LDH_C_A => null;
+                        when P_CB_HL =>
+                            if m_cycle_count = 0 then
+                                case op_x is
+                                    when "00" =>
+                                        case op_y is
+                                            when "000" => alu_op <= ALU_RLC;
+                                            when "001" => alu_op <= ALU_RRC;
+                                            when "010" => alu_op <= ALU_RL;
+                                            when "011" => alu_op <= ALU_RR;
+                                            when "100" => alu_op <= ALU_SLA;
+                                            when "101" => alu_op <= ALU_SRA;
+                                            when "110" => alu_op <= ALU_SWAP;
+                                            when "111" => alu_op <= ALU_SRL;
+                                            when others => null;
+                                        end case;
+                                    when "10" => alu_op <= ALU_RES;
+                                    when "11" => alu_op <= ALU_SET;
+                                    when others => null;
+                                end case;
+                                alu_flags_in <= reg_F(7 downto 4);
+                                alu_bit_sel <= op_y;
+                                alu_data_in1 <= reg_Z;
+                            elsif m_cycle_count = 3 then
+                                WR_EN <= '1';
+                                addr_bus <= reg_H & reg_L;
+                                data_bus_out <= alu_data_out;
+                                if op_x = "00" then
+                                    reg_F <= alu_flags_out & "0000";
+                                end if;
+                                STATE <= EXEC3;
+                            end if;
+                        when P_CB_BIT_HL =>
+                            if m_cycle_count = 0 then
+                                alu_op <= ALU_BIT;
+                                alu_bit_sel <= op_y;
+                                alu_flags_in <= reg_F(7 downto 4);
+                                alu_data_in1 <= reg_Z;
+                            elsif m_cycle_count = 3 then
+                                reg_F <= alu_flags_out & "0000";
+                            end if;
                         when P_LD_R_N => 
                             if m_cycle_count = 3 then
                                 regs(to_integer(unsigned(op_y))) <= reg_Z;
@@ -562,7 +744,7 @@ begin
                             elsif m_cycle_count = 3 then
                                 STATE <= EXEC3;
                             end if;
-                        when P_POP =>
+                        when P_POP | P_RET =>
                             if m_cycle_count = 0 then
                                 RD_EN <= '1';
                                 addr_bus <= reg_SP;
@@ -571,11 +753,68 @@ begin
                                 reg_W <= data_bus_in;
                                 STATE <= EXEC3;
                             end if;
+                        when P_JR =>
+                            if cc = '1' then
+                                if m_cycle_count = 0 then
+                                    alu_op <= ALU_ADD;
+                                    alu_data_in1 <= reg_PC(7 downto 0);
+                                    alu_data_in2 <= reg_Z;
+                                elsif m_cycle_count = 1 then
+                                    reg_PC(7 downto 0) <= alu_data_out;
+                                    alu_op <= ALU_ADC;
+                                    alu_data_in1 <= reg_PC(15 downto 8);
+                                    alu_data_in2 <= (others => reg_Z(7));
+                                    alu_flags_in <= "000" & alu_flags_out(0);
+                                elsif m_cycle_count = 3 then
+                                    reg_PC(15 downto 8) <= alu_data_out;
+                                    STATE <= EXEC3;
+                                end if;
+                            end if;
+                        when P_CALL | P_JP =>
+                            if m_cycle_count = 0 then
+                                RD_EN <= '1';
+                                addr_bus <= reg_PC;
+                                reg_PC <= std_logic_vector(unsigned(reg_PC) + 1);
+                                if reg_IR = x"CD" or reg_IR = x"C3" then
+                                    cc <= '1';
+                                else
+                                    case op_y(1 downto 0) is
+                                        when "00" => cc <= not reg_F(7);
+                                        when "01" => cc <= reg_F(7);
+                                        when "10" => cc <= not reg_F(4);
+                                        when "11" => cc <= reg_F(4);
+                                        when others => null;
+                                    end case;
+                                end if;
+                            elsif m_cycle_count = 3 then
+                                reg_W <= data_bus_in;
+                                STATE <= EXEC3;
+                            end if;
+                        when P_RET_CC =>
+                            if cc = '1' then
+                                if m_cycle_count = 0 then
+                                    RD_EN <= '1';
+                                    addr_bus <= reg_SP;
+                                    reg_SP <= std_logic_vector(unsigned(reg_SP) + 1);
+                                elsif m_cycle_count = 3 then
+                                    reg_Z <= data_bus_in;
+                                    STATE <= EXEC3;
+                                end if;
+                            end if;
+                        when P_RST =>
+                            if m_cycle_count = 0 then
+                                WR_EN <= '1';
+                                addr_bus <= reg_SP;
+                                data_bus_out <= reg_PC(15 downto 8);
+                                reg_SP <= std_logic_vector(unsigned(reg_SP) - 1);
+                            elsif m_cycle_count = 3 then
+                                STATE <= EXEC3;
+                            end if;
                         when others => NULL; 
                     end case;
                 when EXEC3 =>
                     case PATTERN is
-                        when P_LD_HL_N | P_LDH_N_A => null;
+                        when P_LD_HL_N | P_LDH_N_A | P_JR | P_CB_HL => null;
                         when P_LD_RR_NN =>
                             if m_cycle_count = 3 then
                                 case op_p is
@@ -665,11 +904,46 @@ begin
                                     when others => null;
                                 end case;
                             end if;
+                        when P_CALL =>
+                            if m_cycle_count = 3 and cc = '1' then
+                                reg_SP <= std_logic_vector(unsigned(reg_SP) - 1);
+                                STATE <= EXEC4;
+                            end if;
+                        when P_RET =>
+                            if m_cycle_count = 3 then
+                                reg_PC <= reg_W & reg_Z;
+                                STATE <= EXEC4;
+                            end if;
+                        when P_JP =>
+                            if cc = '1' and m_cycle_count = 3 then
+                                reg_PC <= reg_W & reg_Z;
+                                STATE <= EXEC4;
+                            end if;
+                        when P_RET_CC =>
+                            if cc = '1' then
+                                if m_cycle_count = 0 then
+                                    RD_EN <= '1';
+                                    addr_bus <= reg_SP;
+                                    reg_SP <= std_logic_vector(unsigned(reg_SP) + 1);
+                                elsif m_cycle_count = 3 then
+                                    reg_W <= data_bus_in;
+                                    STATE <= EXEC4;
+                                end if;
+                            end if;
+                        when P_RST =>
+                            if m_cycle_count = 0 then
+                                WR_EN <= '1';
+                                addr_bus <= reg_SP;
+                                data_bus_out <= reg_PC(7 downto 0);
+                            elsif m_cycle_count = 3 then
+                                reg_PC <= x"00" & "00" & op_y & "000";
+                                STATE <= EXEC4;
+                            end if;
                         when others => NULL; 
                     end case;
                 when EXEC4 =>
                     case PATTERN is
-                        when P_LD_NN_A | P_PUSH => null;
+                        when P_LD_NN_A | P_PUSH | P_RET | P_RST | P_JP => null;
                         when P_LD_A_NN =>
                             if m_cycle_count = 0 then
                                 reg_A <= reg_Z;
@@ -686,15 +960,43 @@ begin
                             if m_cycle_count = 3 then
                                 reg_SP <= reg_Z & reg_W;
                             end if;
+                        when P_CALL =>
+                            if cc = '1' then
+                                if m_cycle_count = 0 then
+                                    WR_EN <= '1';
+                                    addr_bus <= reg_SP;
+                                    data_bus_out <= reg_PC(15 downto 8);
+                                elsif m_cycle_count = 3 then
+                                    reg_SP <= std_logic_vector(unsigned(reg_SP) - 1);
+                                    STATE <= EXEC5;
+                                end if;
+                            end if;
+                        when P_RET_CC =>
+                            if m_cycle_count = 3 and cc = '1' then
+                                reg_PC <= reg_W & reg_Z;
+                                STATE <= EXEC5;
+                            end if;
                         when others => NULL; 
                     end case;
                 when EXEC5 =>
                     case PATTERN is
-                        when P_LD_NN_SP => null;
+                        when P_LD_NN_SP | P_RET_CC => null;
+                        when P_CALL =>
+                            if cc = '1' then
+                                if m_cycle_count = 0 then
+                                    WR_EN <= '1';
+                                    addr_bus <= reg_SP;
+                                    data_bus_out <= reg_PC(7 downto 0);
+                                elsif m_cycle_count = 3 then
+                                    reg_PC <= reg_W & reg_Z;
+                                    STATE <= EXEC6;
+                                end if;
+                            end if;
                         when others => NULL; 
                     end case;
                 when EXEC6 =>
                     case PATTERN is
+                        when P_CALL => null;
                         when others => NULL; 
                     end case;
                     
@@ -708,6 +1010,11 @@ begin
                     reg_PC <= std_logic_vector(unsigned(reg_PC) + 1);
                 elsif m_cycle_count = 3 then
                     reg_IR <= data_bus_in;
+                    if PATTERN = P_CB then
+                        cb_prefix <= '1';
+                    else 
+                        cb_prefix <= '0';
+                    end if;
                     STATE <= EXEC1;
                 end if;   
             end if;

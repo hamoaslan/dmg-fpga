@@ -44,6 +44,7 @@ signal CIN : std_logic;
 signal IS_SUB : std_logic;
 signal HSUM : unsigned(4 downto 0);
 signal LOGIC_RESULT : std_logic_vector(7 downto 0);
+signal SHIFT_RESULT : std_logic_vector(7 downto 0);
 
 begin
 
@@ -66,7 +67,18 @@ with op select LOGIC_RESULT <=
     data_in1 or data_in2 when ALU_OR,
     data_in1 xor data_in2 when others;
 
-process (op, data_in1, flags_in, SUM, IS_SUB, HSUM, LOGIC_RESULT) 
+-- Shift operations:
+with op select SHIFT_RESULT <=
+    data_in1(6 downto 0) & data_in1(7) when ALU_RLC,
+    data_in1(6 downto 0) & flags_in(0) when ALU_RL,
+    data_in1(0) & data_in1(7 downto 1) when ALU_RRC,
+    flags_in(0) & data_in1(7 downto 1) when ALU_RR,
+    data_in1(6 downto 0) & '0' when ALU_SLA,
+    data_in1(7) & data_in1(7 downto 1) when ALU_SRA,
+    data_in1(3 downto 0) & data_in1(7 downto 4) when ALU_SWAP,
+    '0' & data_in1(7 downto 1) when others;
+
+process (op, data_in1, flags_in, SUM, IS_SUB, HSUM, LOGIC_RESULT, bit_sel, SHIFT_RESULT) 
 begin
     data_out <= data_in1;
     flags_out <= flags_in;
@@ -103,7 +115,37 @@ begin
             end if;
             
             flags_out(0) <= '0';
+        
+        when ALU_RLC | ALU_RL | ALU_RRC | ALU_RR | ALU_SLA | ALU_SRA | ALU_SWAP | ALU_SRL =>
+            data_out <= SHIFT_RESULT;
+            
+            if SHIFT_RESULT = x"00" then
+                flags_out(3) <= '1';
+            else
+                flags_out(3) <= '0';
+            end if;
+            flags_out(2 downto 1) <= "00";
+            
+            case op is
+                when ALU_RLC | ALU_RL | ALU_SLA => flags_out(0) <= data_in1(7);
+                when ALU_RRC | ALU_RR | ALU_SRA | ALU_SRL => flags_out(0) <= data_in1(0);
+                when ALU_SWAP => flags_out(0) <= '0';
+                when others => null;
+            end case;
+            
+        when ALU_BIT =>
+            if data_in1(to_integer(unsigned(bit_sel))) = '0' then
+                flags_out(3) <= '1';
+            else
+                flags_out(3) <= '0';
+            end if;
+            flags_out(2) <= '0';
+            flags_out(1) <= '1';
 
+        when ALU_RES =>
+            data_out(to_integer(unsigned(bit_sel))) <= '0';
+        when ALU_SET =>
+            data_out(to_integer(unsigned(bit_sel))) <= '1';
         when others => null;
     end case;
 end process;

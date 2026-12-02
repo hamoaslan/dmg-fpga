@@ -25,10 +25,26 @@ use IEEE.NUMERIC_STD.ALL;
 
 package gb_pkg is
     type alu_op_type is (
-        ALU_ADD, ALU_ADC, 
-        ALU_SUB, ALU_SBC,
-        ALU_AND, ALU_OR, ALU_XOR, ALU_CP,
-        ALU_NOP
+        ALU_ADD,
+        ALU_ADC,
+        ALU_SUB,
+        ALU_SBC,
+        ALU_AND,
+        ALU_OR,
+        ALU_XOR,
+        ALU_CP,
+        ALU_NOP,
+        ALU_RLC,
+        ALU_RRC,
+        ALU_RL,
+        ALU_RR,
+        ALU_SLA,
+        ALU_SRA,
+        ALU_SWAP,
+        ALU_SRL,
+        ALU_BIT,
+        ALU_RES,
+        ALU_SET
     );
     
     type PATTERN_TYPE is (
@@ -79,8 +95,11 @@ package gb_pkg is
     P_DI, 
     P_EI,
     P_CB,
-    P_ILLEGAL
+    P_ILLEGAL,
     --CB-PREFIX
+    P_CB_R,
+    P_CB_HL,
+    P_CB_BIT_HL
 );
 end package gb_pkg;
 
