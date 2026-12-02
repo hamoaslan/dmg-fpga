@@ -21,10 +21,9 @@ dmg-fpga/
 │   └── registerfile.vhd  (currently unused)
 ├── testbench/         simulation testbenches (tb_alu, tb_cpu, tb_cpudecode, tb_bootrom)
 ├── constraints/       gb.xdc – pins and timing
-├── ip/clk_wiz_0/      Clocking Wizard IP (system clock)
+├── ip/                Vivado IP cores
 ├── project_dmg.tcl    script that recreates the Vivado project
-├── REBUILD.tcl        wrapper to run project_dmg.tcl from any directory
-└── project_dmg/       generated Vivado project
+└── REBUILD.tcl        wrapper to run project_dmg.tcl from any directory 
 ```
 
 ## Rebuild the project
